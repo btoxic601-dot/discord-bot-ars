@@ -1,0 +1,32 @@
+name: Post to Discord
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install feedparser requests
+      - name: Run bot
+        env:
+          DISCORD_WEBHOOK:  ${{ secrets.DISCORD_WEBHOOK }}
+          SITE_RSS_URL:     ${{ secrets.SITE_RSS_URL }}
+          WANTED_TAGS:      ${{ secrets.WANTED_TAGS }}
+          CATEGORY_MAP:     ${{ secrets.CATEGORY_MAP }}
+        run: python poster.py
+      - name: Save history
+        run: |
+          git config user.email "action@github.com"
+          git config user.name  "GitHub Action"
+          git add last_posted.txt 2>/dev/null || true
+          git commit -m "update history" 2>/dev/null || true
+          git push 2>/dev/null || true
