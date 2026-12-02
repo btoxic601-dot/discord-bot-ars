@@ -90,7 +90,7 @@ def build_embed(entry, tag):
     
     # Get the real author name
     custom_author= cfg.get("custom_author", author_of(entry))
-    custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
+    custom_desc  = cfg.get("custom_description", "اضغط على العنوان لقراءة المقال كاملاً!")
     color        = cfg.get("color", 5814783)
 
     content = ""
