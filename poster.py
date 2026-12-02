@@ -3,7 +3,6 @@ import os, json, feedparser, requests, time, re
 RSS_URL         = os.environ.get("SITE_RSS_URL")
 WANTED_TAGS     = [t.strip().lower() for t in os.environ.get("WANTED_TAGS","").split(",") if t.strip()]
 
-# Load configuration
 raw_map = os.environ.get("CATEGORY_MAP", "{}")
 try:
     CATEGORY_MAP = json.loads(raw_map)
@@ -35,13 +34,16 @@ def get_blogger_data(entry):
     author = "Unknown Author"
     image = None
     
-    # 1. Get Author (Blogger uses dc:creator)
+    # Get Author
     if "dc_creator" in entry:
         author = entry.dc_creator
     elif entry.get("author"):
         author = entry.author
+        
+    if isinstance(author, str):
+        author = author.replace("&amp;", "&").strip()
     
-    # 2. Get Image (Blogger puts it in media_content or description)
+    # Get Image
     if 'media_content' in entry and entry.media_content:
         image = entry.media_content[0]['url']
     elif 'links' in entry:
@@ -49,22 +51,15 @@ def get_blogger_data(entry):
             if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
                 image = link.get('href')
                 
-    # 3. If no image, scrape the page for og:image (Blogger uses this)
     if not image:
         try:
-            headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+            headers = {'User-Agent': 'Mozilla/5.0'}
             response = requests.get(entry.link, headers=headers, timeout=10)
-            html = response.text
-            
-            og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+            og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', response.text, re.IGNORECASE)
             if og_match: image = og_match.group(1)
         except:
             pass
-
-    # Clean up author string
-    if author:
-        author = author.replace("&amp;", "&").strip()
-        
+            
     return author, image
 
 def main():
@@ -89,67 +84,75 @@ def main():
             save_posted(entry.link)
             continue
 
-        # Get Data
         author_name, image_url = get_blogger_data(entry)
 
-        # Build Config
         emoji        = cfg.get("emoji", "📌")
         label        = cfg.get("label", matched.title())
         role_ids     = cfg.get("role_ids", []) 
         custom_tag   = cfg.get("custom_tag")   
         custom_author= cfg.get("custom_author", author_name)
         custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
-        color        = cfg.get("color", 5814783)
+        color        = int(cfg.get("color", 5814783))
 
-        # Top text (Pings)
         content = ""
         for rid in role_ids:
             content += f"<@&{rid}> " 
         if custom_tag:
             content += f" {custom_tag}"         
 
-        # Embed Object
+        # Build the Embed (Strict Discord Structure)
         embed = {
             "title": f"{emoji} {entry.title}",
             "url": entry.link,
             "description": custom_desc,
             "color": color,
-            "author": {"name": f"✍️ {custom_author}"},
-            "footer": {"text": f"Category: {label}"}
+            "author": {
+                "name": f"✍️ {custom_author}"
+            },
+            "footer": {
+                "text": f"Category: {label}"
+            }
         }
 
-        # Add Image (Only if it exists)
         if image_url:
             embed["image"] = {"url": image_url}
 
-        # Button Object (Action Row)
-        button = {
-            "type": 1, 
-            "components": [
-                {
-                    "type": 2, 
-                    "style": 5, 
-                    "label": "اقرأ المزيد | arabsama.org", 
-                    "url": entry.link
-                }
-            ]
-        }
+        # Build the Button (Strict Discord Structure)
+        components = [
+            {
+                "type": 1,
+                "components": [
+                    {
+                        "type": 2,
+                        "style": 5,
+                        "label": "اقرأ المزيد | arabsama.org",
+                        "url": entry.link
+                    }
+                ]
+            }
+        ]
 
         # Final Payload
         payload = {
-            "content": content.strip() if content.strip() else None,
             "embeds": [embed],
-            "components": [button]
+            "components": components
         }
         
-        print(f"✅ Sending '{entry.title}' to Discord...")
+        # Add content only if it exists (Discord API hates empty strings for webhooks)
+        if content.strip():
+            payload["content"] = content.strip()
+
+        # DEBUG PRINT: Check what we are sending
+        print(f"✅ Sending '{entry.title}'...")
+        print(f"DEBUG - Author: {custom_author} | Image: {image_url}")
+        
         response = requests.post(webhook_url, json=payload, timeout=15)
         
         if response.status_code == 204:
-            print("✅ Success!")
+            print("✅ Success! Message sent.")
             save_posted(entry.link)
         else:
-            print(f"❌ Error: {response.status_code} - {response.text}")
+            print(f"❌ Discord Error: {response.status_code} - {response.text}")
             
         time.sleep(2)
 
