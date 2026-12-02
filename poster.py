@@ -134,7 +134,7 @@ def main():
                         {
                             "type": 2,
                             "style": 5,
-                            "label": "المزيد | اقرأ المزيد",
+                            "label": "اقرأ المزيد",
                             "url": button_url
                         }
                     ]
