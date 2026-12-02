@@ -32,26 +32,17 @@ def tags_of(entry):
     return out
 
 def get_blogger_data(entry):
-    author = "Unknown Author"
+    author = "Arabsama Team"
     image = None
     
-    # 1. Extract clean Author Name
-    if "dc_creator" in entry and entry.dc_creator.strip():
-        raw_author = entry.dc_creator.strip()
-        # If it's "noreply@blogger.com (Name)", extract just the Name
-        match = re.search(r'\((.*?)\)', raw_author)
+    # 1. Clean Author Name
+    raw_author = entry.get("dc_creator", "") or entry.get("author", "")
+    if raw_author:
+        match = re.search(r'\((.*?)\)', str(raw_author))
         if match:
             author = match.group(1).strip()
         else:
-            author = raw_author
-            
-    elif entry.get("author"):
-        raw_author = entry.get("author")
-        match = re.search(r'\((.*?)\)', raw_author)
-        if match:
-            author = match.group(1).strip()
-        else:
-            author = raw_author.strip()
+            author = str(raw_author).strip()
     
     # 2. Get Image
     content_to_search = entry.get("summary", "") + entry.get("description", "")
@@ -67,18 +58,11 @@ def get_blogger_data(entry):
             og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
             if og_match: 
                 image = og_match.group(1)
-            else:
-                body_match = re.search(r'<div[^>]*class=["\']post-body[^"\']*["\'][^>]*>.*?<img[^>]+src=["\'](.*?)["\']', html, re.IGNORECASE | re.DOTALL)
-                if body_match:
-                    image = body_match.group(1)
         except:
             pass
 
     if image and image.startswith("//"):
         image = "https:" + image
-
-    if not author or author == "Unknown Author":
-        author = "Arabsama Team"
 
     return author, image
 
@@ -110,18 +94,14 @@ def main():
         custom_author= cfg.get("custom_author", author_name)
         color        = int(cfg.get("color", 7405802)) 
 
-        # Build the Pings (Role Mentions) string
-        pings = ""
+        # 1. Role Pings (Outside the embed)
+        content = ""
         for rid in role_ids:
-            pings += f"<@&{rid}> " 
-        pings = pings.strip()
+            content += f"<@&{rid}> " 
+        content = content.strip()
 
-        # Description Construction (NOW INCLUDES PINGS AT THE TOP)
-        description = ""
-        if pings:
-            description += f"🔔 {pings}\n\n"
-            
-        description += f"✍️ | {custom_author}\n"
+        # 2. Embed Description (No pings here)
+        description = f"✍️ | {custom_author}\n"
         description += "------------------------------------\n"
         description += f"📚 |{','.join(entry_tags_list)},\n"
         description += "------------------------------------"
@@ -139,7 +119,7 @@ def main():
         if image_url:
             embed["image"] = {"url": image_url}
 
-        # Button (Components)
+        # 3. The Button
         components = [
             {
                 "type": 1,
@@ -147,21 +127,22 @@ def main():
                     {
                         "type": 2,
                         "style": 5, 
-                        "label": "المزيد",
+                        "label": "المزيد | اقرأ المزيد",
                         "url": entry.link
                     }
                 ]
             }
         ]
 
-        # Payload (No "content" key, only embeds and components)
+        # 4. The Magic Fix for Webhooks
+        # We put the content AND the components.
         payload = {
+            "content": content if content else None, 
             "embeds": [embed],
             "components": components
         }
 
         print(f"✅ Sending '{entry.title}'...")
-        print(f"DEBUG - Author: {custom_author} | Image: {image_url}")
         
         response = requests.post(webhook_url, json=payload, timeout=15)
         
