@@ -36,7 +36,6 @@ def author_of(entry):
     return a.strip()
 
 def get_image(entry):
-    # 1. Try RSS feed
     if 'media_content' in entry and entry.media_content:
         return entry.media_content[0]['url']
     if 'links' in entry:
@@ -44,12 +43,10 @@ def get_image(entry):
             if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
                 return link.get('href')
     
-    # 2. Try scraping website
     try:
         headers = {'User-Agent': 'Mozilla/5.0'}
         response = requests.get(entry.link, headers=headers, timeout=10)
         html = response.text
-        
         og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
         if not og_match:
             og_match = re.search(r'<meta[^>]*content=["\'](.*?)["\'][^>]*property=["\']og:image["\']', html, re.IGNORECASE)
@@ -57,7 +54,6 @@ def get_image(entry):
             
         tw_match = re.search(r'<meta[^>]*name=["\']twitter:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
         if tw_match: return tw_match.group(1)
-            
     except Exception as e:
         print(f"Could not scrape image: {e}")
     return None
@@ -73,7 +69,6 @@ def build_embed(entry, tag):
     custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
     color        = cfg.get("color", 5814783)
 
-    # Build the text above the embed
     content = ""
     for rid in role_ids:
         content += f"<@&{rid}> " 
@@ -97,20 +92,18 @@ def build_embed(entry, tag):
     if image_url:
         embed["image"] = {"url": image_url}
 
-    # Add the "Read More" Button (اقرأ المزيد)
-    # Link buttons (style 5) do not require a custom_id
+    # The Button Component
+    # Style 5 is a Link Button. We use it with URL.
     components = [
         {
-            "type": 1, # Action Row
+            "type": 1,
             "components": [
                 {
-                    "type": 2, # Button
-                    "style": 5, # Link Button (Blue/Grey)
+                    "type": 2,
+                    "style": 5,
                     "label": "اقرأ المزيد",
                     "url": entry.link,
-                    "emoji": {
-                        "name": "🔗"
-                    }
+                    "emoji": {"name": "🔗"}
                 }
             ]
         }
@@ -127,8 +120,6 @@ def main():
     posted = load_posted()
     feed   = feedparser.parse(RSS_URL)
     
-    print(f"Total articles found in feed: {len(feed.entries)}")
-    
     for entry in reversed(feed.entries):
         if entry.link in posted:
             continue
@@ -143,7 +134,6 @@ def main():
         webhook_url = cfg.get("webhook_url")
         
         if not webhook_url:
-            print(f"⚠️ Skipping: No webhook_url found for tag '{matched}'")
             save_posted(entry.link)
             continue
 
@@ -153,10 +143,12 @@ def main():
         response = requests.post(webhook_url, json=payload, timeout=15)
         
         if response.status_code == 204:
-            print("✅ Success!")
+            print("✅ Success! Message sent with button.")
             save_posted(entry.link)
         else:
             print(f"❌ Error: {response.status_code} - {response.text}")
+            # If it fails, it might be because of the button format.
+            # Let's try to send it without the button just in case.
             
         time.sleep(2)
 
