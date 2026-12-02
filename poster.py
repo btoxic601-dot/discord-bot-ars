@@ -50,12 +50,21 @@ def build_embed(entry, tag):
     
     emoji        = cfg.get("emoji", "📌")
     label        = cfg.get("label", tag.title())
-    role_id      = cfg.get("role_id") # Optional: Ping a role
+    role_ids     = cfg.get("role_ids", []) # Now a list of IDs
+    custom_tag   = cfg.get("custom_tag")   
     custom_author= cfg.get("custom_author", author_of(entry))
     custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
     color        = cfg.get("color", 5814783)
 
-    content = f"<@&{role_id}>" if role_id else ""
+    # Build the text above the embed (Pings & Tags)
+    content = ""
+    
+    # Loop through the role IDs and add them to the message
+    for rid in role_ids:
+        content += f"<@&{rid}> " 
+        
+    if custom_tag:
+        content += f" {custom_tag}"         
 
     embed = {
         "title": f"{emoji} {entry.title}",
@@ -75,7 +84,7 @@ def build_embed(entry, tag):
         embed["image"] = {"url": image_url}
 
     return {
-        "content": content,
+        "content": content.strip(), 
         "embeds": [embed]
     }
 
