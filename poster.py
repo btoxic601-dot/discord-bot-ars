@@ -34,11 +34,15 @@ def get_author_and_image(entry):
     author = ""
     image = None
     
-    # 1. Try RSS feed first
-    a = entry.get("author","") or ""
-    if "(" in a and a.endswith(")"): a = a[a.find("(")+1:-1]
-    if a.strip(): author = a.strip()
+    # 1. BLOGGER FIX: Look for dc:creator
+    if "dc_creator" in entry:
+        author = entry.dc_creator
+    else:
+        a = entry.get("author","") or ""
+        if "(" in a and a.endswith(")"): a = a[a.find("(")+1:-1]
+        if a.strip(): author = a.strip()
     
+    # 2. Try to get image from RSS feed
     if 'media_content' in entry and entry.media_content:
         image = entry.media_content[0]['url']
     elif 'links' in entry:
@@ -46,42 +50,34 @@ def get_author_and_image(entry):
             if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
                 image = link.get('href')
 
-    # 2. If missing, scrape the website
+    # 3. If missing, scrape the Blogger website
     if not author or not image:
         try:
             headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
             response = requests.get(entry.link, headers=headers, timeout=10)
             html = response.text
             
-            # --- Find Author ---
+            # --- Find Author on Blogger ---
             if not author:
-                # Method A: Meta tags
+                # Blogger often uses <span class="fn"> or rel="author"
                 meta_match = re.search(r'<meta[^>]*name=["\']author["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
                 if meta_match: author = meta_match.group(1)
                 
-                # Method B: JSON-LD Schema (WordPress uses this a lot)
                 if not author:
-                    json_match = re.search(r'"author"\s*:\s*\{\s*"name"\s*:\s*"(.*?)"', html, re.IGNORECASE)
-                    if json_match: author = json_match.group(1)
-                
-                # Method C: HTML Classes
-                if not author:
-                    html_match = re.search(r'class=["\'][^"\']*author[^"\']*["\'][^>]*>(?:<[^>]+>)*(.*?)(?:<|$)', html, re.IGNORECASE)
-                    if html_match: author = html_match.group(1).strip()
+                    author_match = re.search(r'class=["\'][^"\']*(?:author|fn)[^"\']*["\'][^>]*>(.*?)<', html, re.IGNORECASE)
+                    if author_match: author = author_match.group(1).strip()
             
-            # --- Find Image ---
+            # --- Find Image on Blogger ---
             if not image:
                 og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-                if not og_match:
-                    og_match = re.search(r'<meta[^>]*content=["\'](.*?)["\'][^>]*property=["\']og:image["\']', html, re.IGNORECASE)
                 if og_match: image = og_match.group(1)
                 
-                if not image:
-                    tw_match = re.search(r'<meta[^>]*name=["\']twitter:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-                    if tw_match: image = tw_match.group(1)
-
         except Exception as e:
             print(f"Scraping error: {e}")
+
+    # Clean up Blogger's extra spaces
+    if author:
+        author = author.replace("&amp;", "&").strip()
 
     return (author if author else "Unknown Author", image)
 
@@ -145,7 +141,7 @@ def main():
                     {
                         "type": 2, 
                         "style": 5, 
-                        "label": "اقرأ المزيد", 
+                        "label": "اقرأ المزيد | arabsama.org", 
                         "url": entry.link, 
                         "emoji": {"name": "🔗"}
                     }
