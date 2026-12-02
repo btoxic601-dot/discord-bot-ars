@@ -34,32 +34,40 @@ def get_blogger_data(entry):
     author = "Unknown Author"
     image = None
     
-    # Get Author
-    if "dc_creator" in entry:
-        author = entry.dc_creator
-    elif entry.get("author"):
-        author = entry.author
-        
-    if isinstance(author, str):
-        author = author.replace("&amp;", "&").strip()
+    # 1. BLOGGER SPECIFIC: Get Author
+    if "dc_creator" in entry and entry.dc_creator.strip():
+        author = entry.dc_creator.strip()
     
-    # Get Image
-    if 'media_content' in entry and entry.media_content:
-        image = entry.media_content[0]['url']
-    elif 'links' in entry:
-        for link in entry.links:
-            if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
-                image = link.get('href')
-                
+    # 2. BLOGGER SPECIFIC: Get Image
+    # Blogger puts the first image inside the 'summary' or 'description' of the RSS feed
+    content_to_search = entry.get("summary", "") + entry.get("description", "")
+    img_match = re.search(r'<img[^>]+src=["\'](.*?)["\']', content_to_search, re.IGNORECASE)
+    if img_match:
+        image = img_match.group(1)
+        
+    # 3. If still no image, scrape the page looking for Blogger's exact image structure
     if not image:
         try:
             headers = {'User-Agent': 'Mozilla/5.0'}
             response = requests.get(entry.link, headers=headers, timeout=10)
-            og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', response.text, re.IGNORECASE)
-            if og_match: image = og_match.group(1)
+            html = response.text
+            
+            # Look for Open Graph image (Standard)
+            og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+            if og_match: 
+                image = og_match.group(1)
+            else:
+                # Look for Blogger's post-body image class
+                body_match = re.search(r'<div[^>]*class=["\']post-body[^"\']*["\'][^>]*>.*?<img[^>]+src=["\'](.*?)["\']', html, re.IGNORECASE | re.DOTALL)
+                if body_match:
+                    image = body_match.group(1)
         except:
             pass
-            
+
+    # 4. Fix relative URLs (Blogger sometimes uses //1.bp.blogspot.com...)
+    if image and image.startswith("//"):
+        image = "https:" + image
+
     return author, image
 
 def main():
@@ -94,13 +102,16 @@ def main():
         custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
         color        = int(cfg.get("color", 5814783))
 
-        content = ""
+        # Build content string safely
+        content_parts = []
         for rid in role_ids:
-            content += f"<@&{rid}> " 
+            content_parts.append(f"<@&{rid}>") 
         if custom_tag:
-            content += f" {custom_tag}"         
+            content_parts.append(custom_tag)
+        
+        content = " ".join(content_parts).strip()
 
-        # Build the Embed (Strict Discord Structure)
+        # Embed
         embed = {
             "title": f"{emoji} {entry.title}",
             "url": entry.link,
@@ -117,14 +128,14 @@ def main():
         if image_url:
             embed["image"] = {"url": image_url}
 
-        # Build the Button (Strict Discord Structure)
+        # Button (Components)
         components = [
             {
                 "type": 1,
                 "components": [
                     {
                         "type": 2,
-                        "style": 5,
+                        "style": 5, # Link Button
                         "label": "اقرأ المزيد | arabsama.org",
                         "url": entry.link
                     }
@@ -132,17 +143,16 @@ def main():
             }
         ]
 
-        # Final Payload
+        # Payload
         payload = {
             "embeds": [embed],
             "components": components
         }
         
-        # Add content only if it exists (Discord API hates empty strings for webhooks)
-        if content.strip():
-            payload["content"] = content.strip()
+        # ONLY add content if it has actual text
+        if content:
+            payload["content"] = content
 
-        # DEBUG PRINT: Check what we are sending
         print(f"✅ Sending '{entry.title}'...")
         print(f"DEBUG - Author: {custom_author} | Image: {image_url}")
         
