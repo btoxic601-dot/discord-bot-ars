@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 RSS_URL         = os.environ.get("SITE_RSS_URL")
 WANTED_TAGS     = [t.strip().lower() for t in os.environ.get("WANTED_TAGS","").split(",") if t.strip()]
-HOME_URL        = "https://arabsama.org"
+HOME_URL        = "https://www.arabsama.org"
 
 raw_map = os.environ.get("CATEGORY_MAP", "{}")
 try:
