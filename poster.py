@@ -36,7 +36,7 @@ def author_of(entry):
     return a.strip()
 
 def get_image(entry):
-    # 1. Try to get image directly from RSS feed
+    # 1. Try RSS feed
     if 'media_content' in entry and entry.media_content:
         return entry.media_content[0]['url']
     if 'links' in entry:
@@ -44,29 +44,22 @@ def get_image(entry):
             if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
                 return link.get('href')
     
-    # 2. If no image in RSS, scrape the website page to find the image
+    # 2. Try scraping website
     try:
         headers = {'User-Agent': 'Mozilla/5.0'}
         response = requests.get(entry.link, headers=headers, timeout=10)
         html = response.text
         
-        # Look for standard Open Graph image tag (used by WordPress, etc.)
         og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
         if not og_match:
-            # Sometimes content comes before property
             og_match = re.search(r'<meta[^>]*content=["\'](.*?)["\'][^>]*property=["\']og:image["\']', html, re.IGNORECASE)
+        if og_match: return og_match.group(1)
             
-        if og_match:
-            return og_match.group(1)
-            
-        # Look for standard Twitter image tag
         tw_match = re.search(r'<meta[^>]*name=["\']twitter:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-        if tw_match:
-            return tw_match.group(1)
+        if tw_match: return tw_match.group(1)
             
     except Exception as e:
         print(f"Could not scrape image: {e}")
-        
     return None
 
 def build_embed(entry, tag):
@@ -80,11 +73,10 @@ def build_embed(entry, tag):
     custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
     color        = cfg.get("color", 5814783)
 
-    # Build the text above the embed (Pings & Tags)
+    # Build the text above the embed
     content = ""
     for rid in role_ids:
         content += f"<@&{rid}> " 
-        
     if custom_tag:
         content += f" {custom_tag}"         
 
@@ -101,16 +93,33 @@ def build_embed(entry, tag):
         }
     }
 
-    # Add the Image
     image_url = get_image(entry)
     if image_url:
         embed["image"] = {"url": image_url}
-    else:
-        print("No image found for this article.")
+
+    # Add the "Read More" Button (اقرأ المزيد)
+    # Link buttons (style 5) do not require a custom_id
+    components = [
+        {
+            "type": 1, # Action Row
+            "components": [
+                {
+                    "type": 2, # Button
+                    "style": 5, # Link Button (Blue/Grey)
+                    "label": "اقرأ المزيد",
+                    "url": entry.link,
+                    "emoji": {
+                        "name": "🔗"
+                    }
+                }
+            ]
+        }
+    ]
 
     return {
         "content": content.strip(), 
-        "embeds": [embed]
+        "embeds": [embed],
+        "components": components
     }
 
 def main():
