@@ -1,5 +1,5 @@
 import os, json, feedparser, requests, time, re
-from datetime import datetime
+from datetime import datetime, timezone
 
 RSS_URL         = os.environ.get("SITE_RSS_URL")
 WANTED_TAGS     = [t.strip().lower() for t in os.environ.get("WANTED_TAGS","").split(",") if t.strip()]
@@ -66,6 +66,10 @@ def get_blogger_data(entry):
 
     return author, image
 
+def build_webhook_url(webhook_url):
+    sep = "&" if "?" in webhook_url else "?"
+    return f"{webhook_url}{sep}with_components=true"
+
 def main():
     print("--- STARTING DISCORD BOT ---")
     posted = load_posted()
@@ -106,7 +110,7 @@ def main():
         description += f"📚 |{','.join(entry_tags_list)},\n"
         description += "------------------------------------"
 
-        timestamp = datetime.utcnow().isoformat() + "Z"
+        timestamp = datetime.now(timezone.utc).isoformat()
 
         embed = {
             "title": entry.title,
@@ -119,34 +123,38 @@ def main():
         if image_url:
             embed["image"] = {"url": image_url}
 
-        # 3. The Button
-        components = [
-            {
-                "type": 1,
-                "components": [
-                    {
-                        "type": 2,
-                        "style": 5, 
-                        "label": "المزيد | اقرأ المزيد",
-                        "url": entry.link
-                    }
-                ]
-            }
-        ]
+        # 3. The Button (only added if entry.link is a valid http/https URL)
+        button_url = entry.get("link")
+        components = []
+        if button_url and button_url.startswith(("http://", "https://")):
+            components = [
+                {
+                    "type": 1,
+                    "components": [
+                        {
+                            "type": 2,
+                            "style": 5,
+                            "label": "المزيد | اقرأ المزيد",
+                            "url": button_url
+                        }
+                    ]
+                }
+            ]
 
-        # 4. The Magic Fix for Webhooks
-        # We put the content AND the components.
+        # 4. Payload
         payload = {
-            "content": content if content else None, 
+            "content": content if content else None,
             "embeds": [embed],
-            "components": components
         }
+        if components:
+            payload["components"] = components
 
         print(f"✅ Sending '{entry.title}'...")
+
+        target_url = build_webhook_url(webhook_url)
+        response = requests.post(target_url, json=payload, timeout=15)
         
-        response = requests.post(webhook_url, json=payload, timeout=15)
-        
-        if response.status_code == 204:
+        if response.status_code in (200, 204):
             print("✅ Success! Message sent.")
             save_posted(entry.link)
         else:
