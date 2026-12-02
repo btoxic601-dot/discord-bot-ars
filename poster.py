@@ -3,6 +3,7 @@ import os, json, feedparser, requests, time, re
 RSS_URL         = os.environ.get("SITE_RSS_URL")
 WANTED_TAGS     = [t.strip().lower() for t in os.environ.get("WANTED_TAGS","").split(",") if t.strip()]
 
+# Load configuration
 raw_map = os.environ.get("CATEGORY_MAP", "{}")
 try:
     CATEGORY_MAP = json.loads(raw_map)
@@ -30,56 +31,41 @@ def tags_of(entry):
         if n: out.append(n.strip().lower())
     return out
 
-def get_author_and_image(entry):
-    author = ""
+def get_blogger_data(entry):
+    author = "Unknown Author"
     image = None
     
-    # 1. BLOGGER FIX: Look for dc:creator
+    # 1. Get Author (Blogger uses dc:creator)
     if "dc_creator" in entry:
         author = entry.dc_creator
-    else:
-        a = entry.get("author","") or ""
-        if "(" in a and a.endswith(")"): a = a[a.find("(")+1:-1]
-        if a.strip(): author = a.strip()
+    elif entry.get("author"):
+        author = entry.author
     
-    # 2. Try to get image from RSS feed
+    # 2. Get Image (Blogger puts it in media_content or description)
     if 'media_content' in entry and entry.media_content:
         image = entry.media_content[0]['url']
     elif 'links' in entry:
         for link in entry.links:
             if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
                 image = link.get('href')
-
-    # 3. If missing, scrape the Blogger website
-    if not author or not image:
+                
+    # 3. If no image, scrape the page for og:image (Blogger uses this)
+    if not image:
         try:
             headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
             response = requests.get(entry.link, headers=headers, timeout=10)
             html = response.text
             
-            # --- Find Author on Blogger ---
-            if not author:
-                # Blogger often uses <span class="fn"> or rel="author"
-                meta_match = re.search(r'<meta[^>]*name=["\']author["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-                if meta_match: author = meta_match.group(1)
-                
-                if not author:
-                    author_match = re.search(r'class=["\'][^"\']*(?:author|fn)[^"\']*["\'][^>]*>(.*?)<', html, re.IGNORECASE)
-                    if author_match: author = author_match.group(1).strip()
-            
-            # --- Find Image on Blogger ---
-            if not image:
-                og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-                if og_match: image = og_match.group(1)
-                
-        except Exception as e:
-            print(f"Scraping error: {e}")
+            og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+            if og_match: image = og_match.group(1)
+        except:
+            pass
 
-    # Clean up Blogger's extra spaces
+    # Clean up author string
     if author:
         author = author.replace("&amp;", "&").strip()
-
-    return (author if author else "Unknown Author", image)
+        
+    return author, image
 
 def main():
     print("--- STARTING DISCORD BOT ---")
@@ -103,10 +89,10 @@ def main():
             save_posted(entry.link)
             continue
 
-        # Get Author & Image
-        author_name, image_url = get_author_and_image(entry)
+        # Get Data
+        author_name, image_url = get_blogger_data(entry)
 
-        # Build Message
+        # Build Config
         emoji        = cfg.get("emoji", "📌")
         label        = cfg.get("label", matched.title())
         role_ids     = cfg.get("role_ids", []) 
@@ -115,12 +101,14 @@ def main():
         custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
         color        = cfg.get("color", 5814783)
 
+        # Top text (Pings)
         content = ""
         for rid in role_ids:
             content += f"<@&{rid}> " 
         if custom_tag:
             content += f" {custom_tag}"         
 
+        # Embed Object
         embed = {
             "title": f"{emoji} {entry.title}",
             "url": entry.link,
@@ -130,29 +118,28 @@ def main():
             "footer": {"text": f"Category: {label}"}
         }
 
+        # Add Image (Only if it exists)
         if image_url:
             embed["image"] = {"url": image_url}
 
-        # Build Button
-        components = [
-            {
-                "type": 1, 
-                "components": [
-                    {
-                        "type": 2, 
-                        "style": 5, 
-                        "label": "اقرأ المزيد | arabsama.org", 
-                        "url": entry.link, 
-                        "emoji": {"name": "🔗"}
-                    }
-                ]
-            }
-        ]
+        # Button Object (Action Row)
+        button = {
+            "type": 1, 
+            "components": [
+                {
+                    "type": 2, 
+                    "style": 5, 
+                    "label": "اقرأ المزيد | arabsama.org", 
+                    "url": entry.link
+                }
+            ]
+        }
 
+        # Final Payload
         payload = {
             "content": content.strip() if content.strip() else None,
             "embeds": [embed],
-            "components": components
+            "components": [button]
         }
         
         print(f"✅ Sending '{entry.title}' to Discord...")
