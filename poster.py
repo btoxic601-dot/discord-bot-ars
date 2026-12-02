@@ -30,112 +30,60 @@ def tags_of(entry):
         if n: out.append(n.strip().lower())
     return out
 
-def author_of(entry):
-    # 1. Try to get author directly from the RSS feed
+def get_author_and_image(entry):
+    author = ""
+    image = None
+    
+    # 1. Try RSS feed first
     a = entry.get("author","") or ""
     if "(" in a and a.endswith(")"): a = a[a.find("(")+1:-1]
-    a = a.strip()
+    if a.strip(): author = a.strip()
     
-    if a: return a
-    
-    # 2. If RSS has no author, scrape the website to find it
-    try:
-        headers = {'User-Agent': 'Mozilla/5.0'}
-        response = requests.get(entry.link, headers=headers, timeout=10)
-        html = response.text
-        
-        # Look for standard meta author tag
-        meta_match = re.search(r'<meta[^>]*name=["\']author["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-        if meta_match: return meta_match.group(1)
-        
-        # Look for WordPress specific author classes
-        wp_match = re.search(r'class=["\'][^"\']*author[^"\']*["\'][^>]*>(.*?)<', html, re.IGNORECASE)
-        if wp_match: return wp_match.group(1).strip()
-        
-    except Exception as e:
-        print(f"Could not scrape author: {e}")
-        
-    return "Unknown Author"
-
-def get_image(entry):
     if 'media_content' in entry and entry.media_content:
-        return entry.media_content[0]['url']
-    if 'links' in entry:
+        image = entry.media_content[0]['url']
+    elif 'links' in entry:
         for link in entry.links:
             if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
-                return link.get('href')
-    
-    try:
-        headers = {'User-Agent': 'Mozilla/5.0'}
-        response = requests.get(entry.link, headers=headers, timeout=10)
-        html = response.text
-        og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-        if not og_match:
-            og_match = re.search(r'<meta[^>]*content=["\'](.*?)["\'][^>]*property=["\']og:image["\']', html, re.IGNORECASE)
-        if og_match: return og_match.group(1)
+                image = link.get('href')
+
+    # 2. If missing, scrape the website
+    if not author or not image:
+        try:
+            headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+            response = requests.get(entry.link, headers=headers, timeout=10)
+            html = response.text
             
-        tw_match = re.search(r'<meta[^>]*name=["\']twitter:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-        if tw_match: return tw_match.group(1)
-    except Exception as e:
-        print(f"Could not scrape image: {e}")
-    return None
+            # --- Find Author ---
+            if not author:
+                # Method A: Meta tags
+                meta_match = re.search(r'<meta[^>]*name=["\']author["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+                if meta_match: author = meta_match.group(1)
+                
+                # Method B: JSON-LD Schema (WordPress uses this a lot)
+                if not author:
+                    json_match = re.search(r'"author"\s*:\s*\{\s*"name"\s*:\s*"(.*?)"', html, re.IGNORECASE)
+                    if json_match: author = json_match.group(1)
+                
+                # Method C: HTML Classes
+                if not author:
+                    html_match = re.search(r'class=["\'][^"\']*author[^"\']*["\'][^>]*>(?:<[^>]+>)*(.*?)(?:<|$)', html, re.IGNORECASE)
+                    if html_match: author = html_match.group(1).strip()
+            
+            # --- Find Image ---
+            if not image:
+                og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+                if not og_match:
+                    og_match = re.search(r'<meta[^>]*content=["\'](.*?)["\'][^>]*property=["\']og:image["\']', html, re.IGNORECASE)
+                if og_match: image = og_match.group(1)
+                
+                if not image:
+                    tw_match = re.search(r'<meta[^>]*name=["\']twitter:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+                    if tw_match: image = tw_match.group(1)
 
-def build_embed(entry, tag):
-    cfg = CATEGORY_MAP.get(tag, {})
-    
-    emoji        = cfg.get("emoji", "📌")
-    label        = cfg.get("label", tag.title())
-    role_ids     = cfg.get("role_ids", []) 
-    custom_tag   = cfg.get("custom_tag")   
-    
-    # Get the real author name
-    custom_author= cfg.get("custom_author", author_of(entry))
-    custom_desc  = cfg.get("custom_description", "اضغط على العنوان لقراءة المقال كاملاً!")
-    color        = cfg.get("color", 5814783)
+        except Exception as e:
+            print(f"Scraping error: {e}")
 
-    content = ""
-    for rid in role_ids:
-        content += f"<@&{rid}> " 
-    if custom_tag:
-        content += f" {custom_tag}"         
-
-    embed = {
-        "title": f"{emoji} {entry.title}",
-        "url": entry.link,
-        "description": custom_desc,
-        "color": color,
-        "author": {
-            "name": f"✍️ {custom_author}"
-        },
-        "footer": {
-            "text": f"Category: {label}"
-        }
-    }
-
-    image_url = get_image(entry)
-    if image_url:
-        embed["image"] = {"url": image_url}
-
-    components = [
-        {
-            "type": 1,
-            "components": [
-                {
-                    "type": 2,
-                    "style": 5,
-                    "label": "اقرأ المزيد",
-                    "url": entry.link,
-                    "emoji": {"name": "🔗"}
-                }
-            ]
-        }
-    ]
-
-    return {
-        "content": content.strip(), 
-        "embeds": [embed],
-        "components": components
-    }
+    return (author if author else "Unknown Author", image)
 
 def main():
     print("--- STARTING DISCORD BOT ---")
@@ -159,13 +107,63 @@ def main():
             save_posted(entry.link)
             continue
 
-        payload = build_embed(entry, matched)
+        # Get Author & Image
+        author_name, image_url = get_author_and_image(entry)
+
+        # Build Message
+        emoji        = cfg.get("emoji", "📌")
+        label        = cfg.get("label", matched.title())
+        role_ids     = cfg.get("role_ids", []) 
+        custom_tag   = cfg.get("custom_tag")   
+        custom_author= cfg.get("custom_author", author_name)
+        custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
+        color        = cfg.get("color", 5814783)
+
+        content = ""
+        for rid in role_ids:
+            content += f"<@&{rid}> " 
+        if custom_tag:
+            content += f" {custom_tag}"         
+
+        embed = {
+            "title": f"{emoji} {entry.title}",
+            "url": entry.link,
+            "description": custom_desc,
+            "color": color,
+            "author": {"name": f"✍️ {custom_author}"},
+            "footer": {"text": f"Category: {label}"}
+        }
+
+        if image_url:
+            embed["image"] = {"url": image_url}
+
+        # Build Button
+        components = [
+            {
+                "type": 1, 
+                "components": [
+                    {
+                        "type": 2, 
+                        "style": 5, 
+                        "label": "اقرأ المزيد", 
+                        "url": entry.link, 
+                        "emoji": {"name": "🔗"}
+                    }
+                ]
+            }
+        ]
+
+        payload = {
+            "content": content.strip() if content.strip() else None,
+            "embeds": [embed],
+            "components": components
+        }
         
-        print(f"✅ Sending '{entry.title}' to tag '{matched}' webhook...")
+        print(f"✅ Sending '{entry.title}' to Discord...")
         response = requests.post(webhook_url, json=payload, timeout=15)
         
         if response.status_code == 204:
-            print("✅ Success! Message sent with button and author.")
+            print("✅ Success!")
             save_posted(entry.link)
         else:
             print(f"❌ Error: {response.status_code} - {response.text}")
