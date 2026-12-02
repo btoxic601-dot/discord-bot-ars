@@ -28,41 +28,68 @@ def tags_of(entry):
     out = []
     for t in entry.get("tags", []):
         n = t.get("term") or t.get("label")
-        if n: out.append(n.strip()) # Keep original case for display
+        if n: out.append(n.strip())
     return out
 
 def get_blogger_data(entry):
     author = "Unknown Author"
     image = None
     
-    # 1. BLOGGER AUTHOR
+    # 1. Try RSS for Author
     if "dc_creator" in entry and entry.dc_creator.strip():
         author = entry.dc_creator.strip()
+    elif entry.get("author"):
+        author = entry.get("author")
     
-    # 2. BLOGGER IMAGE
+    # 2. Try RSS for Image
     content_to_search = entry.get("summary", "") + entry.get("description", "")
     img_match = re.search(r'<img[^>]+src=["\'](.*?)["\']', content_to_search, re.IGNORECASE)
     if img_match:
         image = img_match.group(1)
         
-    if not image:
+    # 3. If no author or image, scrape the site
+    if author == "Unknown Author" or not image:
         try:
-            headers = {'User-Agent': 'Mozilla/5.0'}
+            headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
             response = requests.get(entry.link, headers=headers, timeout=10)
             html = response.text
             
-            og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-            if og_match: 
-                image = og_match.group(1)
-            else:
-                body_match = re.search(r'<div[^>]*class=["\']post-body[^"\']*["\'][^>]*>.*?<img[^>]+src=["\'](.*?)["\']', html, re.IGNORECASE | re.DOTALL)
-                if body_match:
-                    image = body_match.group(1)
+            # --- Deep Blogger Scraping for Author ---
+            if author == "Unknown Author":
+                # Blogger often uses <span class="fn"> or rel="author"
+                author_match = re.search(r'<span[^>]*class=["\'][^"\']*fn[^"\']*["\'][^>]*>(.*?)</span>', html, re.IGNORECASE)
+                if author_match: author = author_match.group(1)
+                
+                if author == "Unknown Author":
+                    author_match2 = re.search(r'rel=["\']author["\'][^>]*>(.*?)</a>', html, re.IGNORECASE)
+                    if author_match2: author = author_match2.group(1)
+                    
+                if author == "Unknown Author":
+                    meta_author = re.search(r'<meta[^>]*name=["\']author["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+                    if meta_author: author = meta_author.group(1)
+
+            # --- Scraping for Image (if not found in RSS) ---
+            if not image:
+                og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+                if og_match: 
+                    image = og_match.group(1)
+                else:
+                    body_match = re.search(r'<div[^>]*class=["\']post-body[^"\']*["\'][^>]*>.*?<img[^>]+src=["\'](.*?)["\']', html, re.IGNORECASE | re.DOTALL)
+                    if body_match:
+                        image = body_match.group(1)
         except:
             pass
 
+    # Clean up image URL
     if image and image.startswith("//"):
         image = "https:" + image
+        
+    # Clean up author name (remove HTML tags if any were caught)
+    author = re.sub(r'<[^>]+>', '', str(author)).strip()
+    
+    # Hardcoded fallback if your site really doesn't have an author
+    if not author or author == "Unknown Author":
+        author = "Arabsama Team"
 
     return author, image
 
@@ -90,31 +117,24 @@ def main():
 
         author_name, image_url = get_blogger_data(entry)
 
-        # Get Config
         role_ids     = cfg.get("role_ids", []) 
         custom_author= cfg.get("custom_author", author_name)
-        color        = int(cfg.get("color", 7405802)) # Default color from your example
+        color        = int(cfg.get("color", 7405802)) 
 
-        # 1. Content (Pings)
+        # Content (Pings)
         content = "🔔 "
         for rid in role_ids:
             content += f"<@&{rid}> " 
         content = content.strip()
 
-        # 2. Description Construction
-        # ✍️ | Author
-        # ------------------------------------
-        # 📚 | tag1,tag2,tag3
-        # ------------------------------------
+        # Description Construction
         description = f"✍️ | {custom_author}\n"
         description += "------------------------------------\n"
         description += f"📚 |{','.join(entry_tags_list)},\n"
         description += "------------------------------------"
 
-        # 3. Timestamp
         timestamp = datetime.utcnow().isoformat() + "Z"
 
-        # 4. Embed
         embed = {
             "title": entry.title,
             "description": description,
@@ -126,7 +146,7 @@ def main():
         if image_url:
             embed["image"] = {"url": image_url}
 
-        # 5. Button (Components)
+        # Button
         components = [
             {
                 "type": 1,
@@ -135,13 +155,12 @@ def main():
                         "type": 2,
                         "style": 5, 
                         "label": "المزيد",
-                        "url": entry.link
+                        "url": entry.link  # Ensure this is a raw string, not a variable with spaces
                     }
                 ]
             }
         ]
 
-        # Payload
         payload = {
             "content": content,
             "embeds": [embed],
