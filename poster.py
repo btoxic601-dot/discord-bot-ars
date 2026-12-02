@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 RSS_URL         = os.environ.get("SITE_RSS_URL")
 WANTED_TAGS     = [t.strip().lower() for t in os.environ.get("WANTED_TAGS","").split(",") if t.strip()]
+HOME_URL        = "https://arabsama.org"
 
 raw_map = os.environ.get("CATEGORY_MAP", "{}")
 try:
@@ -113,7 +114,7 @@ def main():
         timestamp = datetime.now(timezone.utc).isoformat()
 
         embed = {
-            "title": entry.title,
+            "title": f"📢 | {entry.title}",
             "description": description,
             "url": entry.link,
             "timestamp": timestamp,
@@ -123,31 +124,27 @@ def main():
         if image_url:
             embed["image"] = {"url": image_url}
 
-        # 3. The Button (only added if entry.link is a valid http/https URL)
-        button_url = entry.get("link")
-        components = []
-        if button_url and button_url.startswith(("http://", "https://")):
-            components = [
-                {
-                    "type": 1,
-                    "components": [
-                        {
-                            "type": 2,
-                            "style": 5,
-                            "label": "اقرأ المزيد",
-                            "url": button_url
-                        }
-                    ]
-                }
-            ]
+        # 3. The Button (points to home site)
+        components = [
+            {
+                "type": 1,
+                "components": [
+                    {
+                        "type": 2,
+                        "style": 5,
+                        "label": "اقرأ المزيد",
+                        "url": HOME_URL
+                    }
+                ]
+            }
+        ]
 
         # 4. Payload
         payload = {
             "content": content if content else None,
             "embeds": [embed],
+            "components": components
         }
-        if components:
-            payload["components"] = components
 
         print(f"✅ Sending '{entry.title}'...")
 
