@@ -31,9 +31,31 @@ def tags_of(entry):
     return out
 
 def author_of(entry):
+    # 1. Try to get author directly from the RSS feed
     a = entry.get("author","") or ""
     if "(" in a and a.endswith(")"): a = a[a.find("(")+1:-1]
-    return a.strip()
+    a = a.strip()
+    
+    if a: return a
+    
+    # 2. If RSS has no author, scrape the website to find it
+    try:
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        response = requests.get(entry.link, headers=headers, timeout=10)
+        html = response.text
+        
+        # Look for standard meta author tag
+        meta_match = re.search(r'<meta[^>]*name=["\']author["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+        if meta_match: return meta_match.group(1)
+        
+        # Look for WordPress specific author classes
+        wp_match = re.search(r'class=["\'][^"\']*author[^"\']*["\'][^>]*>(.*?)<', html, re.IGNORECASE)
+        if wp_match: return wp_match.group(1).strip()
+        
+    except Exception as e:
+        print(f"Could not scrape author: {e}")
+        
+    return "Unknown Author"
 
 def get_image(entry):
     if 'media_content' in entry and entry.media_content:
@@ -65,6 +87,8 @@ def build_embed(entry, tag):
     label        = cfg.get("label", tag.title())
     role_ids     = cfg.get("role_ids", []) 
     custom_tag   = cfg.get("custom_tag")   
+    
+    # Get the real author name
     custom_author= cfg.get("custom_author", author_of(entry))
     custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
     color        = cfg.get("color", 5814783)
@@ -81,7 +105,7 @@ def build_embed(entry, tag):
         "description": custom_desc,
         "color": color,
         "author": {
-            "name": f"✍️ {custom_author}" if custom_author else "Unknown Author"
+            "name": f"✍️ {custom_author}"
         },
         "footer": {
             "text": f"Category: {label}"
@@ -92,8 +116,6 @@ def build_embed(entry, tag):
     if image_url:
         embed["image"] = {"url": image_url}
 
-    # The Button Component
-    # Style 5 is a Link Button. We use it with URL.
     components = [
         {
             "type": 1,
@@ -143,12 +165,10 @@ def main():
         response = requests.post(webhook_url, json=payload, timeout=15)
         
         if response.status_code == 204:
-            print("✅ Success! Message sent with button.")
+            print("✅ Success! Message sent with button and author.")
             save_posted(entry.link)
         else:
             print(f"❌ Error: {response.status_code} - {response.text}")
-            # If it fails, it might be because of the button format.
-            # Let's try to send it without the button just in case.
             
         time.sleep(2)
 
