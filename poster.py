@@ -1,9 +1,8 @@
-import os, json, feedparser, requests, time
+import os, json, feedparser, requests, time, re
 
 RSS_URL         = os.environ.get("SITE_RSS_URL")
 WANTED_TAGS     = [t.strip().lower() for t in os.environ.get("WANTED_TAGS","").split(",") if t.strip()]
 
-# Load the config (with a unique webhook for each tag)
 raw_map = os.environ.get("CATEGORY_MAP", "{}")
 try:
     CATEGORY_MAP = json.loads(raw_map)
@@ -37,12 +36,37 @@ def author_of(entry):
     return a.strip()
 
 def get_image(entry):
+    # 1. Try to get image directly from RSS feed
     if 'media_content' in entry and entry.media_content:
         return entry.media_content[0]['url']
     if 'links' in entry:
         for link in entry.links:
             if link.get('rel') == 'enclosure' and 'image' in link.get('type', ''):
                 return link.get('href')
+    
+    # 2. If no image in RSS, scrape the website page to find the image
+    try:
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        response = requests.get(entry.link, headers=headers, timeout=10)
+        html = response.text
+        
+        # Look for standard Open Graph image tag (used by WordPress, etc.)
+        og_match = re.search(r'<meta[^>]*property=["\']og:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+        if not og_match:
+            # Sometimes content comes before property
+            og_match = re.search(r'<meta[^>]*content=["\'](.*?)["\'][^>]*property=["\']og:image["\']', html, re.IGNORECASE)
+            
+        if og_match:
+            return og_match.group(1)
+            
+        # Look for standard Twitter image tag
+        tw_match = re.search(r'<meta[^>]*name=["\']twitter:image["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
+        if tw_match:
+            return tw_match.group(1)
+            
+    except Exception as e:
+        print(f"Could not scrape image: {e}")
+        
     return None
 
 def build_embed(entry, tag):
@@ -50,7 +74,7 @@ def build_embed(entry, tag):
     
     emoji        = cfg.get("emoji", "📌")
     label        = cfg.get("label", tag.title())
-    role_ids     = cfg.get("role_ids", []) # Now a list of IDs
+    role_ids     = cfg.get("role_ids", []) 
     custom_tag   = cfg.get("custom_tag")   
     custom_author= cfg.get("custom_author", author_of(entry))
     custom_desc  = cfg.get("custom_description", "Click the title to read the full article!")
@@ -58,8 +82,6 @@ def build_embed(entry, tag):
 
     # Build the text above the embed (Pings & Tags)
     content = ""
-    
-    # Loop through the role IDs and add them to the message
     for rid in role_ids:
         content += f"<@&{rid}> " 
         
@@ -79,9 +101,12 @@ def build_embed(entry, tag):
         }
     }
 
+    # Add the Image
     image_url = get_image(entry)
     if image_url:
         embed["image"] = {"url": image_url}
+    else:
+        print("No image found for this article.")
 
     return {
         "content": content.strip(), 
@@ -93,30 +118,29 @@ def main():
     posted = load_posted()
     feed   = feedparser.parse(RSS_URL)
     
+    print(f"Total articles found in feed: {len(feed.entries)}")
+    
     for entry in reversed(feed.entries):
         if entry.link in posted:
             continue
             
         entry_tags = tags_of(entry)
-        
-        # Find which of the article's tags matches your wanted tags
         matched = next((t for t in entry_tags if not WANTED_TAGS or t in WANTED_TAGS), None)
         
         if not matched:
             continue
             
-        # Get the specific Webhook URL for this tag
         cfg = CATEGORY_MAP.get(matched, {})
         webhook_url = cfg.get("webhook_url")
         
         if not webhook_url:
             print(f"⚠️ Skipping: No webhook_url found for tag '{matched}'")
-            save_posted(entry.link) # Save so it doesn't get stuck in a loop
+            save_posted(entry.link)
             continue
 
         payload = build_embed(entry, matched)
         
-        print(f"Sending '{entry.title}' to tag '{matched}' webhook...")
+        print(f"✅ Sending '{entry.title}' to tag '{matched}' webhook...")
         response = requests.post(webhook_url, json=payload, timeout=15)
         
         if response.status_code == 204:
